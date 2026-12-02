@@ -9,10 +9,11 @@
    Ist Graph konfiguriert, wird Graph genutzt, sonst SMTP. */
 import nodemailer from "nodemailer";
 import type { Berater } from "@/lib/berater";
+import { merke } from "@/lib/diagnose";
 import type { Submission } from "@/lib/submission";
 
 type Anhang = { name: string; inhalt: string; typ: string };
-type Mail = { an: string[]; cc: string[]; antwortAn?: string; betreff: string; html: string; text: string; anhang: Anhang };
+type Mail = { an: string[]; cc: string[]; antwortAn?: string; betreff: string; html: string; text: string; anhang?: Anhang };
 
 const env = (k: string) => process.env[k]?.trim() || "";
 const liste = (k: string) =>
@@ -131,14 +132,16 @@ async function graphSenden(m: Mail) {
         toRecipients: m.an.map(adr),
         ccRecipients: m.cc.map(adr),
         replyTo: m.antwortAn ? [adr(m.antwortAn)] : [],
-        attachments: [
-          {
-            "@odata.type": "#microsoft.graph.fileAttachment",
-            name: m.anhang.name,
-            contentType: m.anhang.typ,
-            contentBytes: Buffer.from(m.anhang.inhalt, "utf8").toString("base64"),
-          },
-        ],
+        attachments: m.anhang
+          ? [
+              {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                name: m.anhang.name,
+                contentType: m.anhang.typ,
+                contentBytes: Buffer.from(m.anhang.inhalt, "utf8").toString("base64"),
+              },
+            ]
+          : [],
       },
       saveToSentItems: true,
     }),
@@ -166,7 +169,7 @@ async function smtpSenden(m: Mail) {
     subject: m.betreff,
     html: m.html,
     text: m.text,
-    attachments: [{ filename: m.anhang.name, content: m.anhang.inhalt, contentType: m.anhang.typ }],
+    attachments: m.anhang ? [{ filename: m.anhang.name, content: m.anhang.inhalt, contentType: m.anhang.typ }] : [],
   });
 }
 
@@ -177,12 +180,58 @@ export async function leadMailSenden(s: Submission, berater: Berater, csv: strin
   const m = baueMail(s, berater, csv, csvName);
   try {
     await (weg === "graph" ? graphSenden(m) : smtpSenden(m));
-    console.log(
-      "[submit] E-Mail an " + m.an.join(", ") + (m.cc.length ? " (CC: " + m.cc.join(", ") + ")" : "") + " gesendet über " + weg
-    );
+    const info = "an " + m.an.join(", ") + (m.cc.length ? " (CC: " + m.cc.join(", ") + ")" : "") + " über " + weg;
+    console.log("[submit] E-Mail " + info + " gesendet");
+    merke("mail", true, "Lead-Mail " + info);
     return true;
   } catch (e) {
     console.error("[submit] E-Mail an " + berater.id + " fehlgeschlagen:", e);
+    merke("mail", false, e instanceof Error ? e.message : String(e));
     return false;
+  }
+}
+
+/* ---------- Diagnose für den Admin-Bereich ---------- */
+/* Welche Einstellungen gesetzt sind — nie die Werte selbst (außer Adressen) */
+export function mailStatus() {
+  const gesetzt = (k: string) => !!env(k);
+  return {
+    weg: mailWeg(),
+    absender: env("MAIL_FROM") || null,
+    cc: liste("LEADS_CC"),
+    felder: {
+      GRAPH_TENANT_ID: gesetzt("GRAPH_TENANT_ID"),
+      GRAPH_CLIENT_ID: gesetzt("GRAPH_CLIENT_ID"),
+      GRAPH_CLIENT_SECRET: gesetzt("GRAPH_CLIENT_SECRET"),
+      MAIL_FROM: gesetzt("MAIL_FROM"),
+      SMTP_HOST: gesetzt("SMTP_HOST"),
+      LEADS_CC: gesetzt("LEADS_CC"),
+      WEBHOOK_URL: gesetzt("WEBHOOK_URL"),
+    },
+  };
+}
+
+/* Test-Mail nur an die CC-Adressen (nicht an Berater/Kunden).
+   Ohne LEADS_CC an das Absender-Postfach selbst. */
+export async function testMailSenden(): Promise<{ ok: boolean; an: string[]; fehler?: string }> {
+  const weg = mailWeg();
+  const an = liste("LEADS_CC").length ? liste("LEADS_CC") : env("MAIL_FROM") ? [env("MAIL_FROM")] : [];
+  if (!weg) return { ok: false, an, fehler: "Kein Versandweg konfiguriert (GRAPH_* + MAIL_FROM oder SMTP_* + MAIL_FROM fehlen)." };
+  const zeit = new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
+  const m: Mail = {
+    an,
+    cc: [],
+    betreff: "Test-Mail Förderplan-Konsole (" + zeit + ")",
+    html: "<p>Diese Test-Mail wurde aus dem Admin-Bereich der Förderplan-Konsole gesendet (" + esc(zeit) + ", über " + weg + ").</p>",
+    text: "Diese Test-Mail wurde aus dem Admin-Bereich der Förderplan-Konsole gesendet (" + zeit + ", über " + weg + ").",
+  };
+  try {
+    await (weg === "graph" ? graphSenden(m) : smtpSenden(m));
+    merke("mail", true, "Test-Mail an " + an.join(", ") + " über " + weg);
+    return { ok: true, an };
+  } catch (e) {
+    const fehler = e instanceof Error ? e.message : String(e);
+    merke("mail", false, fehler);
+    return { ok: false, an, fehler };
   }
 }

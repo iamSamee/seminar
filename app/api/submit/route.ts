@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { findeBerater } from "@/lib/berater";
+import { merke } from "@/lib/diagnose";
 import { leadMailSenden } from "@/lib/mail";
 import { anCsvAnhaengen, csvAktiv } from "@/lib/speicher";
 import { csvHeader, csvRow, flatten, isSubmission } from "@/lib/submission";
@@ -57,12 +58,17 @@ export async function POST(req: Request) {
           }),
           signal: AbortSignal.timeout(10_000),
         }).then(
-          (r) => {
-            if (!r.ok) console.error("[submit] Webhook antwortete mit", r.status);
+          async (r) => {
+            if (!r.ok) {
+              const text = (await r.text().catch(() => "")).slice(0, 300);
+              console.error("[submit] Webhook antwortete mit", r.status, text);
+              merke("webhook", false, "Antwort " + r.status + (text ? ": " + text : ""));
+            } else merke("webhook", true, "Antwort " + r.status);
             return r.ok;
           },
           (e) => {
             console.error("[submit] Webhook nicht erreichbar:", e);
+            merke("webhook", false, "Nicht erreichbar: " + (e instanceof Error ? e.message : String(e)));
             return false;
           }
         )

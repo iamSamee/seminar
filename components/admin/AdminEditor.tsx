@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import MailTest from "@/components/admin/MailTest";
 import { SLIDES } from "@/lib/data";
 import { platzhalter, textStuecke } from "@/lib/inhalt";
 
@@ -744,6 +745,11 @@ export default function AdminEditor({
           ) : (
             gruppenAnsicht(() => true, () => true)
           )}
+
+          <details className="adm-gruppe" open={gruppeOffen("mail")} onToggle={(e) => umschalten("mail", e.currentTarget.open)}>
+            <summary>E-Mail-Versand (Technik)</summary>
+            {gruppeOffen("mail") && <MailTest />}
+          </details>
 
           <details className="adm-gruppe" open={gruppeOffen("versionen")} onToggle={(e) => umschalten("versionen", e.currentTarget.open)}>
             <summary>Versionen &amp; Zurücksetzen</summary>
