@@ -177,6 +177,9 @@ export async function leadMailSenden(s: Submission, berater: Berater, csv: strin
   const m = baueMail(s, berater, csv, csvName);
   try {
     await (weg === "graph" ? graphSenden(m) : smtpSenden(m));
+    console.log(
+      "[submit] E-Mail an " + m.an.join(", ") + (m.cc.length ? " (CC: " + m.cc.join(", ") + ")" : "") + " gesendet über " + weg
+    );
     return true;
   } catch (e) {
     console.error("[submit] E-Mail an " + berater.id + " fehlgeschlagen:", e);
